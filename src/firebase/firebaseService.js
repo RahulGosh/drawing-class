@@ -1,11 +1,8 @@
 import axios from "axios";
 
-// Correct Base URL (NO trailing slash)
 const BASE_URL = "https://drawing-class-def35-default-rtdb.firebaseio.com";
 
 // ---------------- USERS CRUD ----------------
-
-// Add User
 export const addUser = async (user) => {
   try {
     await axios.post(`${BASE_URL}/users.json`, user);
@@ -15,7 +12,6 @@ export const addUser = async (user) => {
   }
 };
 
-// Fetch Users
 export const getUsers = async () => {
   try {
     const response = await axios.get(`${BASE_URL}/users.json`);
@@ -28,7 +24,6 @@ export const getUsers = async () => {
   }
 };
 
-// Delete User
 export const deleteUser = async (id) => {
   try {
     await axios.delete(`${BASE_URL}/users/${id}.json`);
@@ -38,7 +33,6 @@ export const deleteUser = async (id) => {
   }
 };
 
-// Update User
 export const updateUser = async (id, newUserData) => {
   try {
     await axios.put(`${BASE_URL}/users/${id}.json`, newUserData);
@@ -49,18 +43,19 @@ export const updateUser = async (id, newUserData) => {
 };
 
 // ---------------- JOINED STUDENTS CRUD ----------------
-
-// Add Joined Student
-export const addJoinedStudent = async (student) => {
+export const addJoinedStudent = async (student, originalUserId = null) => {
   try {
-    await axios.post(`${BASE_URL}/joined_students.json`, student);
+    const studentWithReference = {
+      ...student,
+      originalUserId: originalUserId // Link to original user
+    };
+    await axios.post(`${BASE_URL}/joined_students.json`, studentWithReference);
     console.log("Student joined successfully!");
   } catch (error) {
     console.error("Error joining student:", error);
   }
 };
 
-// Fetch Joined Students
 export const getJoinedStudents = async () => {
   try {
     const response = await axios.get(`${BASE_URL}/joined_students.json`);
@@ -76,7 +71,6 @@ export const getJoinedStudents = async () => {
   }
 };
 
-// Delete Joined Student
 export const deleteJoinedStudent = async (id) => {
   try {
     await axios.delete(`${BASE_URL}/joined_students/${id}.json`);
@@ -86,15 +80,50 @@ export const deleteJoinedStudent = async (id) => {
   }
 };
 
-// Update Joined Student
 export const updateJoinedStudent = async (id, updatedStudent) => {
   try {
-    await axios.put(
-      `${BASE_URL}/joined_students/${id}.json`,
-      updatedStudent
-    );
+    await axios.put(`${BASE_URL}/joined_students/${id}.json`, updatedStudent);
     console.log("Student updated successfully!");
   } catch (error) {
     console.error("Error updating student:", error);
+  }
+};
+
+// New function to sync user updates to joined students
+export const syncUserToJoinedStudents = async (userId, userData) => {
+  try {
+    const joinedStudents = await getJoinedStudents();
+    const correspondingJoinedStudent = joinedStudents.find(
+      student => student.originalUserId === userId
+    );
+    
+    if (correspondingJoinedStudent) {
+      const updatedJoinedStudent = {
+        ...correspondingJoinedStudent,
+        studentName: userData.studentName,
+        age: userData.age,
+        // Sync other relevant fields
+        grade: userData.grade || correspondingJoinedStudent.grade,
+        parentsName: userData.parentsName || correspondingJoinedStudent.parentsName,
+        contactNo: userData.contactNo || correspondingJoinedStudent.contactNo,
+      };
+      await updateJoinedStudent(correspondingJoinedStudent.id, updatedJoinedStudent);
+      return true;
+    }
+    return false;
+  } catch (error) {
+    console.error("Error syncing user to joined students:", error);
+    return false;
+  }
+};
+
+// Function to find joined student by original user ID
+export const findJoinedStudentByUserId = async (userId) => {
+  try {
+    const joinedStudents = await getJoinedStudents();
+    return joinedStudents.find(student => student.originalUserId === userId);
+  } catch (error) {
+    console.error("Error finding joined student:", error);
+    return null;
   }
 };

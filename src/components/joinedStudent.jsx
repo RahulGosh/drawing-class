@@ -4,9 +4,11 @@ import {
   getJoinedStudents,
   updateJoinedStudent,
   deleteJoinedStudent,
+  findJoinedStudentByUserId
 } from "../firebase/firebaseService";
 import PropTypes from "prop-types";
-import { GraduationCap, Edit2, Trash2, Save, X, Calendar, IndianRupee, Award, User, Search, ChevronLeft, ChevronRight } from "lucide-react";
+import { GraduationCap, Edit2, Trash2, Save, X, Calendar, IndianRupee, Award, User, Search, ChevronLeft, ChevronRight, Eye } from "lucide-react";
+import StudentDetailModal from "./studentDetailModal";
 
 const JoinedStudents = ({ selectedStudent }) => {
   const [newStudent, setNewStudent] = useState({
@@ -22,27 +24,49 @@ const JoinedStudents = ({ selectedStudent }) => {
   const [showForm, setShowForm] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
+  const [selectedStudentDetails, setSelectedStudentDetails] = useState(null);
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const studentsPerPage = 5;
 
-  // Fetch students
+  // Fetch students - enhanced to refresh when selectedStudent changes
   useEffect(() => {
     const fetchStudents = async () => {
       const fetchedStudents = await getJoinedStudents();
       setStudents(fetchedStudents);
     };
     fetchStudents();
-  }, []);
+  }, [selectedStudent]); // Add selectedStudent as dependency
 
-  // Auto-fill ALL student data when selectedStudent changes
+  // Enhanced auto-fill that also checks for updates
   useEffect(() => {
-    if (selectedStudent) {
-      setNewStudent((prev) => ({
-        ...prev,
-        studentName: selectedStudent.studentName || "",
-        age: selectedStudent.age || "",
-      }));
-      setShowForm(true);
-    }
+    const autoFillForm = async () => {
+      if (selectedStudent) {
+        // Check if this student already exists in joined students
+        const existingStudent = await findJoinedStudentByUserId(selectedStudent.id);
+        
+        if (existingStudent) {
+          // If exists, populate form for editing
+          setEditingStudents(existingStudent);
+          setNewStudent(existingStudent);
+        } else {
+          // If new, populate with basic info
+          setNewStudent((prev) => ({
+            ...prev,
+            studentName: selectedStudent.studentName || "",
+            age: selectedStudent.age || "",
+            grade: "",
+            joinedDate: new Date().toISOString().split('T')[0], // Default to today
+            fees: "",
+            parentsName: selectedStudent.parentsName || "",
+            contactNo: selectedStudent.contactNo || "",
+          }));
+          setEditingStudents(null);
+        }
+        setShowForm(true);
+      }
+    };
+
+    autoFillForm();
   }, [selectedStudent]);
 
   // Input change
@@ -53,7 +77,12 @@ const JoinedStudents = ({ selectedStudent }) => {
 
   // Add student
   const handleAddStudent = async () => {
-    await addJoinedStudent(newStudent);
+    const studentToAdd = {
+      ...newStudent,
+      originalUserId: selectedStudent?.id || null
+    };
+    
+    await addJoinedStudent(studentToAdd, selectedStudent?.id);
     setNewStudent({
       studentName: "",
       age: "",
@@ -77,7 +106,11 @@ const JoinedStudents = ({ selectedStudent }) => {
   // Update
   const handleUpdate = async () => {
     if (editingStudents) {
-      const updatedStudent = { ...newStudent, id: editingStudents.id };
+      const updatedStudent = { 
+        ...newStudent, 
+        id: editingStudents.id,
+        originalUserId: editingStudents.originalUserId // Preserve the original user ID
+      };
 
       await updateJoinedStudent(editingStudents.id, updatedStudent);
 
@@ -108,6 +141,12 @@ const JoinedStudents = ({ selectedStudent }) => {
       const fetchedStudents = await getJoinedStudents();
       setStudents(fetchedStudents);
     }
+  };
+
+  // View Student Details
+  const handleViewDetails = (student) => {
+    setSelectedStudentDetails(student);
+    setIsDetailsModalOpen(true);
   };
 
   // Filter students based on search term
@@ -342,6 +381,13 @@ const JoinedStudents = ({ selectedStudent }) => {
             </button>
           </div>
         )}
+
+        {/* Student Details Modal */}
+        <StudentDetailModal
+          student={selectedStudentDetails}
+          isOpen={isDetailsModalOpen}
+          onClose={() => setIsDetailsModalOpen(false)}
+        />
 
         {/* Mobile Card View */}
         <div className="lg:hidden space-y-4">

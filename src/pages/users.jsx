@@ -3,28 +3,63 @@ import {
   getUsers,
   deleteUser,
   updateUser,
+  syncUserToJoinedStudents,
+  getJoinedStudents,
+  addJoinedStudent
 } from "../firebase/firebaseService";
 import JoinedStudent from "../components/joinedStudent";
-import { Users, Edit2, Trash2, UserPlus, X, Search, Phone, Calendar, User } from "lucide-react";
+import { Users, Edit2, Trash2, UserPlus, X, Search, Phone, Calendar, User, Eye } from "lucide-react";
 
 const UsersTable = () => {
   const [users, setUsers] = useState([]);
+  const [joinedStudents, setJoinedStudents] = useState([]);
   const [isEditing, setIsEditing] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
-  const [selectedStudent, setSelectedStudent] = useState(null); // CHANGED: now stores full student object
+  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [selectedStudentDetails, setSelectedStudentDetails] = useState(null);
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Fetch users when the component mounts
+  // Fetch users and joined students when the component mounts
   useEffect(() => {
-    const fetchUsers = async () => {
-      const usersData = await getUsers();
+    const fetchData = async () => {
+      const [usersData, joinedStudentsData] = await Promise.all([
+        getUsers(),
+        getJoinedStudents()
+      ]);
       setUsers(usersData);
+      setJoinedStudents(joinedStudentsData);
     };
-    fetchUsers();
+    fetchData();
   }, []);
 
-  // CHANGED: Now accepts full user object instead of just name
-  const handleAddStudentFromUserTable = (user) => {
+  // Check if a student is already in joined students
+  const isStudentAdded = (studentName, userId = null) => {
+    return joinedStudents.some(student => 
+      student.studentName?.toLowerCase() === studentName?.toLowerCase() ||
+      student.originalUserId === userId
+    );
+  };
+
+  const handleAddStudentFromUserTable = async (user) => {
+    if (!isStudentAdded(user.studentName, user.id)) {
+      // Add to joined students with reference to original user
+      await addJoinedStudent({
+        studentName: user.studentName,
+        age: user.age,
+        grade: "", // You can set default values or leave empty
+        joinedDate: new Date().toISOString().split('T')[0], // Today's date
+        fees: "", // Default fee
+        parentsName: user.parentsName,
+        contactNo: user.contactNo,
+      }, user.id); // Pass the original user ID
+      
+      // Refresh joined students
+      const updatedJoinedStudents = await getJoinedStudents();
+      setJoinedStudents(updatedJoinedStudents);
+    }
+    
+    // Set as selected student (this will trigger the form in JoinedStudents)
     setSelectedStudent(user);
   };
 
@@ -32,6 +67,14 @@ const UsersTable = () => {
     if (window.confirm("Are you sure you want to delete this student?")) {
       await deleteUser(id);
       setUsers(users.filter((user) => user.id !== id));
+      
+      // Also remove from joined students if exists
+      const joinedStudent = joinedStudents.find(student => student.originalUserId === id);
+      if (joinedStudent) {
+        await deleteJoinedStudent(joinedStudent.id);
+        const updatedJoinedStudents = await getJoinedStudents();
+        setJoinedStudents(updatedJoinedStudents);
+      }
     }
   };
 
@@ -42,7 +85,17 @@ const UsersTable = () => {
 
   const handleUpdate = async () => {
     await updateUser(editingUser.id, editingUser);
+    
+    // Sync the changes to joined students
+    await syncUserToJoinedStudents(editingUser.id, editingUser);
+    
+    // Update local state
     setUsers(users.map((user) => (user.id === editingUser.id ? editingUser : user)));
+    
+    // Refresh joined students data
+    const updatedJoinedStudents = await getJoinedStudents();
+    setJoinedStudents(updatedJoinedStudents);
+    
     setIsEditing(false);
     setEditingUser(null);
   };
@@ -50,6 +103,11 @@ const UsersTable = () => {
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     setEditingUser({ ...editingUser, [name]: value });
+  };
+
+  const handleViewDetails = (user) => {
+    setSelectedStudentDetails(user);
+    setIsDetailsModalOpen(true);
   };
 
   const filteredUsers = users.filter(user =>
@@ -168,7 +226,7 @@ const UsersTable = () => {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     <User className="w-4 h-4 inline mr-2" />
-                    Parent&apos;s Name
+                    Parent's Name
                   </label>
                   <input
                     type="text"
@@ -214,64 +272,88 @@ const UsersTable = () => {
                   <th className="py-4 px-6 text-left text-sm font-semibold uppercase tracking-wider">Age</th>
                   <th className="py-4 px-6 text-left text-sm font-semibold uppercase tracking-wider">Parent Name</th>
                   <th className="py-4 px-6 text-left text-sm font-semibold uppercase tracking-wider">Contact No</th>
+                  <th className="py-4 px-6 text-center text-sm font-semibold uppercase tracking-wider">Status</th>
                   <th className="py-4 px-6 text-center text-sm font-semibold uppercase tracking-wider">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredUsers.map((user, index) => (
-                  <tr
-                    key={user.id}
-                    className="hover:bg-indigo-50 transition-colors"
-                    style={{ animationDelay: `${index * 50}ms` }}
-                  >
-                    <td className="py-4 px-6">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-400 to-purple-500 flex items-center justify-center text-white font-semibold">
-                          {user.studentName?.charAt(0)?.toUpperCase()}
+                {filteredUsers.map((user, index) => {
+                  const isAdded = isStudentAdded(user.studentName, user.id);
+                  return (
+                    <tr
+                      key={user.id}
+                      className="hover:bg-indigo-50 transition-colors cursor-pointer"
+                      onClick={() => handleViewDetails(user)}
+                      style={{ animationDelay: `${index * 50}ms` }}
+                    >
+                      <td className="py-4 px-6">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-400 to-purple-500 flex items-center justify-center text-white font-semibold">
+                            {user.studentName?.charAt(0)?.toUpperCase()}
+                          </div>
+                          <span className="font-medium text-gray-900">{user.studentName}</span>
                         </div>
-                        <span className="font-medium text-gray-900">{user.studentName}</span>
-                      </div>
-                    </td>
-                    <td className="py-4 px-6">
-                      <span className="inline-flex px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
-                        {user.age}
-                      </span>
-                    </td>
-                    <td className="py-4 px-6 text-gray-700">{user.parentsName}</td>
-                    <td className="py-4 px-6">
-                      <div className="flex items-center gap-2 text-gray-700">
-                        <Phone className="w-4 h-4 text-gray-400" />
-                        {user.contactNo}
-                      </div>
-                    </td>
-                    <td className="py-4 px-6">
-                      <div className="flex justify-center gap-2">
-                        <button
-                          onClick={() => handleEdit(user)}
-                          className="p-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition-all hover:scale-110"
-                          title="Edit"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(user.id)}
-                          className="p-2 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-all hover:scale-110"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                        {/* CHANGED: Pass full user object instead of just name */}
-                        <button
-                          onClick={() => handleAddStudentFromUserTable(user)}
-                          className="p-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 transition-all hover:scale-110"
-                          title="Add to Joined Students"
-                        >
-                          <UserPlus className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-4 px-6">
+                        <span className="inline-flex px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
+                          {user.age}
+                        </span>
+                      </td>
+                      <td className="py-4 px-6 text-gray-700">{user.parentsName}</td>
+                      <td className="py-4 px-6">
+                        <div className="flex items-center gap-2 text-gray-700">
+                          <Phone className="w-4 h-4 text-gray-400" />
+                          {user.contactNo}
+                        </div>
+                      </td>
+                      <td className="py-4 px-6 text-center">
+                        <span className={`inline-flex px-3 py-1 rounded-full text-xs font-medium ${
+                          isAdded 
+                            ? 'bg-green-100 text-green-700' 
+                            : 'bg-yellow-100 text-yellow-700'
+                        }`}>
+                          {isAdded ? 'Active' : 'Not Joined'}
+                        </span>
+                      </td>
+                      <td className="py-4 px-6">
+                        <div className="flex justify-center gap-2">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEdit(user);
+                            }}
+                            className="p-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition-all hover:scale-110"
+                            title="Edit"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDelete(user.id);
+                            }}
+                            className="p-2 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-all hover:scale-110"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                          {!isAdded && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddStudentFromUserTable(user);
+                              }}
+                              className="p-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 transition-all hover:scale-110"
+                              title="Add to Joined Students"
+                            >
+                              <UserPlus className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -279,67 +361,90 @@ const UsersTable = () => {
 
         {/* Mobile Card View */}
         <div className="md:hidden space-y-4">
-          {filteredUsers.map((user, index) => (
-            <div
-              key={user.id}
-              className="bg-white rounded-2xl shadow-lg overflow-hidden border border-gray-100"
-              style={{ animationDelay: `${index * 50}ms` }}
-            >
-              <div className="bg-gradient-to-r from-indigo-500 to-purple-600 px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white font-bold text-lg">
-                    {user.studentName?.charAt(0)?.toUpperCase()}
+          {filteredUsers.map((user, index) => {
+            const isAdded = isStudentAdded(user.studentName, user.id);
+            return (
+              <div
+                key={user.id}
+                className="bg-white rounded-2xl shadow-lg overflow-hidden border border-gray-100 cursor-pointer"
+                onClick={() => handleViewDetails(user)}
+                style={{ animationDelay: `${index * 50}ms` }}
+              >
+                <div className="bg-gradient-to-r from-indigo-500 to-purple-600 px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white font-bold text-lg">
+                      {user.studentName?.charAt(0)?.toUpperCase()}
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-bold text-white">{user.studentName}</h3>
+                      <p className="text-indigo-100 text-sm">Age: {user.age}</p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-white">{user.studentName}</h3>
-                    <p className="text-indigo-100 text-sm">Age: {user.age}</p>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="p-4 space-y-3">
-                <div className="flex items-center gap-2 text-gray-700">
-                  <User className="w-4 h-4 text-indigo-500" />
-                  <span className="text-sm font-medium text-gray-500">Parent:</span>
-                  <span className="text-sm">{user.parentsName}</span>
                 </div>
                 
-                <div className="flex items-center gap-2 text-gray-700">
-                  <Phone className="w-4 h-4 text-indigo-500" />
-                  <span className="text-sm font-medium text-gray-500">Contact:</span>
-                  <span className="text-sm">{user.contactNo}</span>
-                </div>
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-gray-700">
+                    <User className="w-4 h-4 text-indigo-500" />
+                    <span className="text-sm font-medium text-gray-500">Parent:</span>
+                    <span className="text-sm">{user.parentsName}</span>
+                  </div>
+                  
+                  <div className="flex items-center gap-2 text-gray-700">
+                    <Phone className="w-4 h-4 text-indigo-500" />
+                    <span className="text-sm font-medium text-gray-500">Contact:</span>
+                    <span className="text-sm">{user.contactNo}</span>
+                  </div>
 
-                <div className="flex gap-2 pt-2">
-                  <button
-                    onClick={() => handleEdit(user)}
-                    className="flex-1 bg-amber-100 text-amber-700 px-4 py-2 rounded-xl font-medium hover:bg-amber-200 transition-all flex items-center justify-center gap-2"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleDelete(user.id)}
-                    className="flex-1 bg-red-100 text-red-700 px-4 py-2 rounded-xl font-medium hover:bg-red-200 transition-all flex items-center justify-center gap-2"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    Delete
-                  </button>
-                  {/* CHANGED: Pass full user object instead of just name */}
-                  <button
-                    onClick={() => handleAddStudentFromUserTable(user)}
-                    className="flex-1 bg-green-100 text-green-700 px-4 py-2 rounded-xl font-medium hover:bg-green-200 transition-all flex items-center justify-center gap-2"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    Add
-                  </button>
+                  <div className="flex items-center justify-between pt-2">
+                    <span className={`inline-flex px-3 py-1 rounded-full text-xs font-medium ${
+                      isAdded 
+                        ? 'bg-green-100 text-green-700' 
+                        : 'bg-yellow-100 text-yellow-700'
+                    }`}>
+                      {isAdded ? 'Active' : 'Not Joined'}
+                    </span>
+                    
+                    <div className="flex gap-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleEdit(user);
+                        }}
+                        className="p-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition-all"
+                        title="Edit"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDelete(user.id);
+                        }}
+                        className="p-2 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-all"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                      {!isAdded && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAddStudentFromUserTable(user);
+                          }}
+                          className="p-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 transition-all"
+                          title="Add to Joined Students"
+                        >
+                          <UserPlus className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
-        {/* CHANGED: Pass selectedStudent instead of just studentName */}
         <div className="mt-8">
           <JoinedStudent selectedStudent={selectedStudent} />
         </div>
